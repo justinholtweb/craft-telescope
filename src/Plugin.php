@@ -20,6 +20,7 @@ use craft\web\UrlManager;
 use justinholtweb\telescope\fields\AnalyticsField;
 use justinholtweb\telescope\models\Settings;
 use justinholtweb\telescope\services\Analytics;
+use justinholtweb\telescope\services\Reports;
 use justinholtweb\telescope\twig\TelescopeVariable;
 use justinholtweb\telescope\web\assets\cp\TelescopeAsset;
 use justinholtweb\telescope\widgets\TopPagesWidget;
@@ -30,12 +31,13 @@ use yii\base\Event;
  *
  * @method Settings getSettings()
  * @property-read Analytics $analytics
+ * @property-read Reports $reports
  */
 class Plugin extends BasePlugin
 {
     public const PERMISSION_VIEW = 'telescope:viewReports';
 
-    public string $schemaVersion = '1.0.0';
+    public string $schemaVersion = '1.1.0';
 
     public bool $hasCpSettings = true;
 
@@ -46,6 +48,7 @@ class Plugin extends BasePlugin
         return [
             'components' => [
                 'analytics' => ['class' => Analytics::class],
+                'reports' => ['class' => Reports::class],
             ],
         ];
     }
@@ -70,6 +73,14 @@ class Plugin extends BasePlugin
         return $analytics;
     }
 
+    public function getReports(): Reports
+    {
+        /** @var Reports $reports */
+        $reports = $this->get('reports');
+
+        return $reports;
+    }
+
     public function getCpNavItem(): ?array
     {
         if (!Craft::$app->getUser()->checkPermission(self::PERMISSION_VIEW)) {
@@ -84,6 +95,10 @@ class Plugin extends BasePlugin
             'overview' => [
                 'label' => Craft::t('telescope', 'Overview'),
                 'url' => 'telescope',
+            ],
+            'archive' => [
+                'label' => Craft::t('telescope', 'Reports'),
+                'url' => 'telescope/archive',
             ],
         ];
 
@@ -141,6 +156,9 @@ class Plugin extends BasePlugin
                 $event->rules['telescope'] = 'telescope/reports/overview';
                 $event->rules['telescope/entry/<elementId:\d+>'] = 'telescope/reports/entry';
                 $event->rules['telescope/print/<elementId:\d+>'] = 'telescope/reports/print';
+                $event->rules['telescope/archive'] = 'telescope/archive/index';
+                $event->rules['telescope/archive/<id:\d+>'] = 'telescope/archive/view';
+                $event->rules['telescope/archive/<id:\d+>/pdf'] = 'telescope/archive/pdf';
             },
         );
     }

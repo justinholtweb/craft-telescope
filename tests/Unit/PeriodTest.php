@@ -106,3 +106,63 @@ it('gives different periods different cache keys', function() {
     expect(Period::preset('last7days')->cacheKey())
         ->not->toBe(Period::preset('last30days')->cacheKey());
 });
+
+it('gives the previous Monday-to-Sunday week', function(string $now, string $start, string $end) {
+    $period = Period::previousWeek(new DateTimeImmutable($now));
+
+    expect($period->startDate)->toBe($start)
+        ->and($period->endDate)->toBe($end);
+})->with([
+    'on a Monday' => ['2026-11-30 07:00', '2026-11-23', '2026-11-29'],
+    'mid-week' => ['2026-12-02 15:30', '2026-11-23', '2026-11-29'],
+    'on a Sunday' => ['2026-12-06 23:59', '2026-11-23', '2026-11-29'],
+    'across a year' => ['2027-01-04 07:00', '2026-12-28', '2027-01-03'],
+]);
+
+it('gives the previous calendar month', function(string $now, string $start, string $end) {
+    $period = Period::previousMonth(new DateTimeImmutable($now));
+
+    expect($period->startDate)->toBe($start)
+        ->and($period->endDate)->toBe($end);
+})->with([
+    'on the 1st' => ['2026-12-01 07:00', '2026-11-01', '2026-11-30'],
+    'on the 31st' => ['2026-03-31 12:00', '2026-02-01', '2026-02-28'],
+    'in January' => ['2027-01-15', '2026-12-01', '2026-12-31'],
+]);
+
+it('labels closed ranges for people', function(string $start, string $end, string $label) {
+    expect(Period::between(new DateTimeImmutable($start), new DateTimeImmutable($end))->label)->toBe($label);
+})->with([
+    ['2026-11-16', '2026-11-22', 'Nov 16 – 22, 2026'],
+    ['2026-10-26', '2026-11-01', 'Oct 26 – Nov 1, 2026'],
+    ['2026-12-28', '2027-01-03', 'Dec 28, 2026 – Jan 3, 2027'],
+    ['2026-11-01', '2026-11-30', 'November 2026'],
+    ['2026-11-05', '2026-11-05', 'Nov 5, 2026'],
+]);
+
+it('steps a week back by its own length', function() {
+    $previous = Period::create('2026-11-23', '2026-11-29')->precedingPeriod();
+
+    expect($previous->startDate)->toBe('2026-11-16')
+        ->and($previous->endDate)->toBe('2026-11-22');
+});
+
+it('steps a calendar month back to the whole previous month', function() {
+    $previous = Period::create('2026-03-01', '2026-03-31')->precedingPeriod();
+
+    expect($previous->startDate)->toBe('2026-02-01')
+        ->and($previous->endDate)->toBe('2026-02-28')
+        ->and($previous->label)->toBe('February 2026');
+});
+
+it('counts the days in a closed range', function() {
+    expect(Period::create('2026-02-01', '2026-02-28')->days())->toBe(28);
+});
+
+it('has no preceding period for a relative range', function() {
+    Period::preset('last7days')->precedingPeriod();
+})->throws(InvalidArgumentException::class, 'relative');
+
+it('refuses a range that ends before it starts', function() {
+    Period::between(new DateTimeImmutable('2026-11-02'), new DateTimeImmutable('2026-11-01'));
+})->throws(InvalidArgumentException::class);

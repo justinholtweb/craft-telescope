@@ -332,3 +332,56 @@ it('auto-attaches only to the chosen sections', function() {
         ->and($settings->shouldAutoAttach('news'))->toBeFalse()
         ->and($settings->shouldAutoAttach(null))->toBeFalse();
 });
+
+it('has scheduled reports off until sites are listed', function() {
+    $settings = new Settings();
+
+    expect($settings->isReportingEnabled('default'))->toBeFalse()
+        ->and($settings->getReportFrequencies())->toBe(['weekly', 'monthly']);
+
+    expect(settings(['reportSites' => ['default']])->isReportingEnabled('default'))->toBeTrue();
+});
+
+it('splits report recipients on commas, semicolons and new lines', function() {
+    $settings = settings(['reportRecipients' => "a@example.com, b@example.com;\nc@example.com  not-an-email"]);
+
+    expect($settings->getReportRecipients())->toBe(['a@example.com', 'b@example.com', 'c@example.com']);
+});
+
+it('prefers a site recipient override', function() {
+    $settings = settings([
+        'reportRecipients' => 'all@example.com',
+        'siteReportRecipients' => ['shop' => 'shop@example.com', 'blog' => ''],
+    ]);
+
+    expect($settings->getReportRecipients('shop'))->toBe(['shop@example.com'])
+        ->and($settings->getReportRecipients('blog'))->toBe(['all@example.com']);
+});
+
+it('rejects a mistyped recipient', function() {
+    $settings = configuredSettings(['reportRecipients' => 'ok@example.com, nope@']);
+
+    expect($settings->validate())->toBeFalse()
+        ->and($settings->getFirstError('reportRecipients'))->toContain('nope@');
+});
+
+it('ignores unknown report frequencies', function() {
+    expect(settings(['reportFrequencies' => ['monthly', 'daily']])->getReportFrequencies())->toBe(['monthly']);
+});
+
+it('clamps trend thresholds', function() {
+    $options = settings(['reportTrends' => ['lowEngagementRate' => 4, 'limit' => 0]])->getTrendOptions();
+
+    expect($options->lowEngagementRate)->toBe(1.0)
+        ->and($options->limit)->toBe(1)
+        ->and($options->minBaselineViews)->toBe(20);
+});
+
+it('reports on last week against the week before, and last month against the month before', function() {
+    [$week, $weekBefore] = \justinholtweb\telescope\services\Reports::periodsFor('weekly', new DateTimeImmutable('2026-11-30 07:00'));
+    [$month, $monthBefore] = \justinholtweb\telescope\services\Reports::periodsFor('monthly', new DateTimeImmutable('2026-12-01 07:00'));
+
+    expect([$week->startDate, $week->endDate, $weekBefore->startDate])->toBe(['2026-11-23', '2026-11-29', '2026-11-16'])
+        ->and([$month->startDate, $month->endDate, $monthBefore->startDate, $monthBefore->endDate])
+        ->toBe(['2026-11-01', '2026-11-30', '2026-10-01', '2026-10-31']);
+});

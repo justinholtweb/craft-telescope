@@ -7,6 +7,7 @@ use Twig\Loader\ArrayLoader;
 use Twig\Source;
 use Twig\TwigFilter;
 use Twig\TwigFunction;
+use Twig\TwigTest;
 
 /**
  * Parse every shipped template.
@@ -22,12 +23,16 @@ function twigParser(): Environment
 {
     $env = new Environment(new ArrayLoader([]));
 
-    foreach (['t', 'translate', 'values', 'raw', 'explodeClass', 'parseAttr'] as $filter) {
+    foreach (['t', 'translate', 'values', 'raw', 'explodeClass', 'parseAttr', 'datetime'] as $filter) {
         $env->addFilter(new TwigFilter($filter, static fn(): string => ''));
     }
 
-    foreach (['url', 'tag', 'constant', 'expression'] as $function) {
+    foreach (['url', 'cpUrl', 'tag', 'constant', 'expression'] as $function) {
         $env->addFunction(new TwigFunction($function, static fn(): string => ''));
+    }
+
+    foreach (['numeric', 'string'] as $test) {
+        $env->addTest(new TwigTest($test, static fn(): bool => true));
     }
 
     return $env;

@@ -143,3 +143,30 @@ it('fingerprints different requests differently', function() {
 
     expect($a)->not->toBe($b);
 });
+
+it('filters a dimension on a list of values', function() {
+    $payload = request()->metrics('sessions')->whereDimensionIn('pagePath', ['/a', '/b', '/a'])->toArray();
+
+    expect($payload['dimensionFilter'])->toBe([
+        'filter' => [
+            'fieldName' => 'pagePath',
+            'inListFilter' => ['values' => ['/a', '/b']],
+        ],
+    ]);
+});
+
+it('ANDs an in-list filter with a string filter', function() {
+    $payload = request()
+        ->metrics('sessions')
+        ->hostname('example.com')
+        ->whereDimensionIn('pagePath', ['/a'])
+        ->toArray();
+
+    expect($payload['dimensionFilter']['andGroup']['expressions'])->toHaveCount(2)
+        ->and($payload['dimensionFilter']['andGroup']['expressions'][1]['filter']['inListFilter'])
+        ->toBe(['values' => ['/a']]);
+});
+
+it('refuses an empty in-list filter', function() {
+    request()->whereDimensionIn('pagePath', []);
+})->throws(InvalidArgumentException::class, 'at least one value');

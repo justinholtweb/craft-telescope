@@ -23,6 +23,7 @@ use justinholtweb\telescope\http\HttpClientInterface;
 use justinholtweb\telescope\models\ConnectionStatus;
 use justinholtweb\telescope\models\Settings;
 use justinholtweb\telescope\Plugin;
+use justinholtweb\telescope\reports\PageMetrics;
 use justinholtweb\telescope\reports\PageReport;
 use justinholtweb\telescope\reports\ReportBuilder;
 use justinholtweb\telescope\reports\ReportOptions;
@@ -156,7 +157,7 @@ class Analytics extends Component
         $limit ??= $settings->getWidgetLimit();
         $site = $this->resolveSite($siteId);
 
-        $cacheKey = self::CACHE_KEY_PREFIX . 'top:' . ($site?->id ?? 0) . ':' . $period->cacheKey() . ":{$limit}";
+        $cacheKey = self::CACHE_KEY_PREFIX . 'top:' . ($site->id ?? 0) . ':' . $period->cacheKey() . ":{$limit}";
         $cache = $this->getCache();
 
         if ($useCache && $settings->getCacheDuration() > 0) {
@@ -252,6 +253,53 @@ class Analytics extends Component
         }
 
         return $report;
+    }
+
+    /**
+     * Every page's metrics for a period, keyed by normalised path.
+     *
+     * Scheduled reports and host-site integrations share this: one paginated
+     * query per period, cached, rather than a request per page. Throws on
+     * failure, unlike the screen-facing methods — callers building a report
+     * decide how a missing breakdown should read.
+     *
+     * @return array<string, PageMetrics>
+     * @throws TelescopeException
+     */
+    public function getPageMetrics(?int $siteId, Period $period, bool $useCache = true): array
+    {
+        $settings = $this->getSettings();
+        $site = $this->resolveSite($siteId);
+        $cacheKey = self::CACHE_KEY_PREFIX . 'pages:' . $site->id . ':' . $period->cacheKey()
+            . ':' . $this->createOptions($settings, $site)->fingerprint();
+        $cache = $this->getCache();
+
+        if ($useCache && $settings->getCacheDuration() > 0) {
+            $cached = $cache->get($cacheKey);
+
+            if (is_array($cached)) {
+                return array_map(static fn(array $row): PageMetrics => PageMetrics::fromArray($row), $cached);
+            }
+        }
+
+        $builder = $this->createBuilder($site);
+
+        if ($builder === null) {
+            throw new TelescopeException('Telescope is not configured for this site.');
+        }
+
+        $pages = $builder->pageMetrics($period);
+
+        if ($settings->getCacheDuration() > 0) {
+            $cache->set(
+                $cacheKey,
+                array_map(static fn(PageMetrics $metrics): array => $metrics->toArray(), $pages),
+                $settings->getCacheDuration(),
+                new TagDependency(['tags' => [self::CACHE_TAG]]),
+            );
+        }
+
+        return $pages;
     }
 
     /**
@@ -433,7 +481,7 @@ class Analytics extends Component
      * site rather than failing — a stale widget setting should not take the
      * dashboard down.
      */
-    private function resolveSite(?int $siteId): Site
+    public function resolveSite(?int $siteId): Site
     {
         $sites = Craft::$app->getSites();
 
@@ -447,7 +495,7 @@ class Analytics extends Component
     private function reportCacheKey(string $path, ?Site $site, Period $period, ReportOptions $options): string
     {
         return self::CACHE_KEY_PREFIX . 'report:' . implode(':', [
-            $site?->id ?? 0,
+            $site->id ?? 0,
             $period->cacheKey(),
             $options->fingerprint(),
             sha1($path),

@@ -2,7 +2,7 @@
     "name": "justinholtweb/craft-telescope",
     "description": "Per-entry Google Analytics 4 reporting inside the Craft control panel — page views, visitors, sessions, timeline, geography, traffic sources and user journey for any entry with a public URL.",
     "type": "craft-plugin",
-    "version": "5.3.1",
+    "version": "5.4.0",
     "keywords": [
         "craft",
         "cms",
@@ -38,7 +38,8 @@
     "require-dev": {
         "craftcms/ecs": "dev-main",
         "craftcms/phpstan": "dev-main",
-        "pestphp/pest": "^3.5"
+        "pestphp/pest": "^3.5",
+        "phpstan/phpstan": "^1.12 || ^2.2"
     },
     "autoload": {
         "psr-4": {

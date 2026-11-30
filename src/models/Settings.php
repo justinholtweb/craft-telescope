@@ -11,8 +11,10 @@ use justinholtweb\telescope\errors\AuthException;
 use justinholtweb\telescope\ga4\Client;
 use justinholtweb\telescope\ga4\Period;
 use justinholtweb\telescope\ga4\ReportRequest;
+use justinholtweb\telescope\reports\ComparisonReport;
 use justinholtweb\telescope\reports\DashboardSection;
 use justinholtweb\telescope\reports\ReportSection;
+use justinholtweb\telescope\reports\TrendOptions;
 
 /**
  * Plugin settings.
@@ -142,6 +144,47 @@ class Settings extends Model
     public int $widgetLimit = 10;
 
     /**
+     * Sites that get scheduled comparison reports, by handle. Empty turns
+     * scheduled reports off.
+     *
+     * @var list<string>
+     */
+    public array $reportSites = [];
+
+    /**
+     * Who receives scheduled reports: email addresses separated by commas or
+     * new lines, or an environment variable holding them.
+     */
+    public string $reportRecipients = '';
+
+    /**
+     * Per-site recipient overrides, keyed by site handle.
+     *
+     * @var array<string, string>
+     */
+    public array $siteReportRecipients = [];
+
+    /**
+     * Which scheduled reports to send: `weekly`, `monthly`, or both.
+     *
+     * @var list<string>
+     */
+    public array $reportFrequencies = ComparisonReport::FREQUENCIES;
+
+    /**
+     * Thresholds for the trending and underperforming lists — see
+     * {@see TrendOptions} for the keys and defaults.
+     *
+     * @var array<string, int|float>
+     */
+    public array $reportTrends = [];
+
+    /**
+     * Days to keep archived reports. 0 keeps them forever.
+     */
+    public int $reportArchiveDays = 400;
+
+    /**
      * @return array<string, string>
      */
     public function attributeLabels(): array
@@ -167,6 +210,12 @@ class Settings extends Model
             'autoAttachToEntries' => 'Show on all entries',
             'autoAttachSections' => 'Limited to sections',
             'widgetLimit' => 'Widget rows',
+            'reportSites' => 'Report sites',
+            'reportRecipients' => 'Report recipients',
+            'siteReportRecipients' => 'Per-site report recipients',
+            'reportFrequencies' => 'Report frequencies',
+            'reportTrends' => 'Trend thresholds',
+            'reportArchiveDays' => 'Keep reports for',
         ];
     }
 
@@ -185,6 +234,11 @@ class Settings extends Model
             [['cacheDuration'], 'integer', 'min' => 0, 'max' => 604800],
             [['rowLimit'], 'integer', 'min' => 1, 'max' => 100],
             [['widgetLimit'], 'integer', 'min' => 1, 'max' => 50],
+            [['reportArchiveDays'], 'integer', 'min' => 0],
+            [['reportRecipients'], 'validateRecipients'],
+            [['siteReportRecipients'], 'validateSiteRecipients'],
+            [['reportRecipients'], 'string'],
+            [['reportSites', 'reportFrequencies', 'reportTrends'], 'safe'],
             [['defaultPeriod'], 'validatePeriod'],
             [['propertyId'], 'validatePropertyId'],
             // Credentials are checked for correctness but never *required*:
@@ -253,6 +307,30 @@ class Settings extends Model
                 ServiceAccountCredentials::resolve($value);
             } catch (AuthException $e) {
                 $this->addError($attribute, "{$siteHandle}: {$e->getMessage()}");
+            }
+        }
+    }
+
+    /**
+     * Recipients are optional, but a typo in one should be caught at save time
+     * rather than bouncing every Monday.
+     */
+    public function validateRecipients(string $attribute): void
+    {
+        foreach (self::splitEmails(trim((string)App::parseEnv($this->reportRecipients))) as $email) {
+            if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+                $this->addError($attribute, "“{$email}” is not a valid email address.");
+            }
+        }
+    }
+
+    public function validateSiteRecipients(string $attribute): void
+    {
+        foreach ($this->siteReportRecipients as $siteHandle => $value) {
+            foreach (self::splitEmails(trim((string)App::parseEnv((string)$value))) as $email) {
+                if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+                    $this->addError($attribute, "{$siteHandle}: “{$email}” is not a valid email address.");
+                }
             }
         }
     }
@@ -376,6 +454,57 @@ class Settings extends Model
     public function getDashboardSections(): array
     {
         return DashboardSection::normalize($this->dashboardSections);
+    }
+
+    public function isReportingEnabled(?string $siteHandle): bool
+    {
+        return $siteHandle !== null && in_array($siteHandle, $this->reportSites, true);
+    }
+
+    /**
+     * A site's report recipients: its override if it has one, otherwise the
+     * default list. Anything that is not an email address is dropped.
+     *
+     * @return list<string>
+     */
+    public function getReportRecipients(?string $siteHandle = null): array
+    {
+        $value = $this->siteOverride($this->siteReportRecipients, $siteHandle)
+            ?? trim((string)App::parseEnv($this->reportRecipients));
+
+        return array_values(array_filter(
+            self::splitEmails($value),
+            static fn(string $email): bool => filter_var($email, FILTER_VALIDATE_EMAIL) !== false,
+        ));
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function getReportFrequencies(): array
+    {
+        return array_values(array_intersect(ComparisonReport::FREQUENCIES, $this->reportFrequencies));
+    }
+
+    public function getTrendOptions(): TrendOptions
+    {
+        return TrendOptions::fromArray($this->reportTrends);
+    }
+
+    public function getReportArchiveDays(): int
+    {
+        return max(0, $this->reportArchiveDays);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function splitEmails(string $value): array
+    {
+        return array_values(array_filter(array_map(
+            'trim',
+            preg_split('/[\s,;]+/', $value) ?: [],
+        ), static fn(string $email): bool => $email !== ''));
     }
 
     public function getCacheDuration(): int

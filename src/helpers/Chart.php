@@ -76,7 +76,7 @@ final class Chart
 
         $points = [];
 
-        foreach (array_values($values) as $index => $value) {
+        foreach ($values as $index => $value) {
             $ratio = $count === 1 ? 0.5 : $index / ($count - 1);
             $x = self::PADDING_LEFT + ($ratio * $innerWidth);
             $y = self::PADDING_TOP + $innerHeight - (min((float)$value, $max) / $max * $innerHeight);

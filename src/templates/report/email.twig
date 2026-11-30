@@ -1,0 +1,119 @@
+{#
+    The summary email. Inline styles, table layout, no images or SVG — email
+    clients strip both. The full report is the PDF and the CP archive.
+
+    @var report     ComparisonReport
+    @var site       Site
+    @var reportUrl  string|null
+#}
+{% import 'telescope/report/_macros' as m %}
+{% set baseUrl = (site.getBaseUrl() ?? '')|trim('/', 'right') %}
+{% set muted = 'color:#64748b;font-size:13px;' %}
+{% set th = 'text-align:left;font-size:11px;text-transform:uppercase;color:#64748b;border-bottom:1px solid #cbd5e1;padding:6px 4px;' %}
+{% set td = 'border-bottom:1px solid #f1f5f9;padding:6px 4px;font-size:14px;vertical-align:top;' %}
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head>
+<body style="margin:0;padding:0;background:#f1f5f9;font-family:Helvetica,Arial,sans-serif;color:#1e293b;">
+<table width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9;">
+<tr><td align="center" style="padding:24px 12px;">
+<table width="640" cellpadding="0" cellspacing="0" style="max-width:640px;width:100%;background:#ffffff;border-radius:6px;">
+<tr><td style="padding:24px 24px 8px;">
+    <div style="font-size:22px;font-weight:bold;">{{ site.name }}</div>
+    <div style="{{ muted }}">{{ report.frequency == 'monthly' ? 'Monthly'|t('telescope') : 'Weekly'|t('telescope') }} {{ 'analytics'|t('telescope') }} · {{ report.periodLabel }} {{ 'vs'|t('telescope') }} {{ report.previousLabel }}</div>
+</td></tr>
+
+{% for error in report.errors %}
+    <tr><td style="padding:4px 24px;"><div style="background:#fef2f2;color:#991b1b;padding:8px;font-size:13px;">{{ error }}</div></td></tr>
+{% endfor %}
+
+<tr><td style="padding:12px 18px;">
+    <table width="100%" cellpadding="0" cellspacing="6">
+        {% for row in report.cards|slice(0, 4)|batch(2) %}
+            <tr>
+                {% for card in row %}
+                    <td width="50%" style="background:#f8fafc;border:1px solid #e2e8f0;padding:10px;">
+                        <div style="font-size:11px;text-transform:uppercase;color:#64748b;">{{ card.label|t('telescope') }}</div>
+                        <div style="font-size:22px;font-weight:bold;">{{ card.value }}</div>
+                        <div style="font-size:13px;font-weight:bold;color:{{ m.cardColor(card) }};">{{ m.cardChange(card) }} <span style="font-weight:normal;color:#94a3b8;">{{ 'was {value}'|t('telescope', { value: card.previous }) }}</span></div>
+                    </td>
+                {% endfor %}
+            </tr>
+        {% endfor %}
+    </table>
+</td></tr>
+
+{% set lists = [
+    { title: 'Trending up'|t('telescope'), rows: report.gainers },
+    { title: 'Declining'|t('telescope'), rows: report.decliners },
+] %}
+{% for list in lists %}
+    <tr><td style="padding:12px 24px 0;">
+        <div style="font-size:16px;font-weight:bold;margin-bottom:4px;">{{ list.title }}</div>
+        {% if list.rows|length %}
+            <table width="100%" cellpadding="0" cellspacing="0">
+                {% for row in list.rows|slice(0, 5) %}
+                    <tr>
+                        <td style="{{ td }}"><a href="{{ baseUrl ~ row.path }}" style="color:#1d4ed8;text-decoration:none;">{{ m.pageLabel(row)|length > 60 ? m.pageLabel(row)|slice(0, 57) ~ '…' : m.pageLabel(row) }}</a></td>
+                        <td style="{{ td }}text-align:right;white-space:nowrap;color:{{ row.change > 0 ? '#15803d' : '#b91c1c' }};">{{ m.delta(row.change, row.changePercent) }}</td>
+                    </tr>
+                {% endfor %}
+            </table>
+        {% else %}
+            <div style="{{ muted }}font-style:italic;">{{ 'Nothing to report.'|t('telescope') }}</div>
+        {% endif %}
+    </td></tr>
+{% endfor %}
+
+{% if report.lowEngagement|length %}
+    <tr><td style="padding:12px 24px 0;">
+        <div style="font-size:16px;font-weight:bold;margin-bottom:4px;">{{ 'Low engagement'|t('telescope') }}</div>
+        <table width="100%" cellpadding="0" cellspacing="0">
+            {% for row in report.lowEngagement|slice(0, 3) %}
+                <tr>
+                    <td style="{{ td }}"><a href="{{ baseUrl ~ row.path }}" style="color:#1d4ed8;text-decoration:none;">{{ m.pageLabel(row)|length > 60 ? m.pageLabel(row)|slice(0, 57) ~ '…' : m.pageLabel(row) }}</a></td>
+                    <td style="{{ td }}text-align:right;white-space:nowrap;">{{ row.views|number_format }} {{ 'views'|t('telescope') }} · {{ m.percent(row.engagementRate) }}</td>
+                </tr>
+            {% endfor %}
+        </table>
+    </td></tr>
+{% endif %}
+
+{% for table in report.tables %}
+    <tr><td style="padding:12px 24px 0;">
+        <div style="font-size:16px;font-weight:bold;margin-bottom:4px;">{{ table.title }} {% if table.rows|length %}<span style="{{ muted }}font-weight:normal;">({{ table.rows|length|number_format }})</span>{% endif %}</div>
+        {% if table.rows|length and table.emailLimit > 0 %}
+            <table width="100%" cellpadding="0" cellspacing="0">
+                <tr>{% for key, label in table.columns %}<th style="{{ th }}{{ not loop.first and m.isNumeric(table.rows|first[key] ?? null) ? 'text-align:right;' }}">{{ label }}</th>{% endfor %}</tr>
+                {% for row in table.rows|slice(0, table.emailLimit) %}
+                    <tr>
+                        {% for key, label in table.columns %}
+                            {% if loop.first %}
+                                <td style="{{ td }}">{% if row.url ?? false %}<a href="{{ row.url }}" style="color:#1d4ed8;text-decoration:none;">{{ m.cell(row[key] ?? null) }}</a>{% else %}{{ m.cell(row[key] ?? null) }}{% endif %}</td>
+                            {% else %}
+                                <td style="{{ td }}{{ m.isNumeric(row[key] ?? null) ? 'text-align:right;white-space:nowrap;' }}">{{ m.cell(row[key] ?? null) }}</td>
+                            {% endif %}
+                        {% endfor %}
+                    </tr>
+                {% endfor %}
+            </table>
+            {% if table.rows|length > table.emailLimit %}
+                <div style="{{ muted }}padding-top:4px;">{{ '…and {count} more in the attached report.'|t('telescope', { count: (table.rows|length - table.emailLimit)|number_format }) }}</div>
+            {% endif %}
+        {% elseif not table.rows|length %}
+            <div style="{{ muted }}font-style:italic;">{{ table.emptyMessage }}</div>
+        {% endif %}
+    </td></tr>
+{% endfor %}
+
+<tr><td style="padding:20px 24px 24px;">
+    {% if reportUrl %}
+        <a href="{{ reportUrl }}" style="display:inline-block;background:#1d4ed8;color:#ffffff;padding:10px 16px;border-radius:4px;text-decoration:none;font-weight:bold;font-size:14px;">{{ 'View the full report'|t('telescope') }}</a>
+    {% endif %}
+    <div style="{{ muted }}padding-top:12px;">{{ 'The full report, with top pages and every table, is attached as a PDF when available.'|t('telescope') }}</div>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>

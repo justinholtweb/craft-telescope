@@ -1,5 +1,29 @@
 # Release Notes for Telescope
 
+## 5.4.0 - 2026-11-30
+
+### Added
+
+- **Scheduled weekly and monthly reports.** `telescope/reports/send` builds a report comparing last
+  week or month with the period before: headline numbers with changes, page views by day
+  (overlaid), top pages, trending up, declining and low-engagement pages. It emails a summary to
+  the `reportRecipients` setting and keeps every report in an archive under
+  **Telescope → Reports**. Sends are idempotent per site, frequency and period.
+- **The plugin's first events.** `Reports::EVENT_DEFINE_SECTIONS` adds a site's own tables to a
+  report, and carries every page's metrics so handlers need no API calls of their own.
+  `Reports::EVENT_RENDER_PDF` hands the report's HTML to a PDF renderer (Telescope still has no
+  PHP dependencies). `Reports::EVENT_BEFORE_SEND` changes recipients or subject, or cancels.
+- **A report archive table**, `telescope_reports`, the plugin's first. Installs and upgrades
+  create it, and `telescope/reports/prune` trims it to `reportArchiveDays`.
+- `Period::previousWeek()`, `previousMonth()`, `between()`, `precedingPeriod()` and `days()`
+  for closed calendar ranges, with labels like "Nov 16 – 22, 2026" and "November 2026".
+- `ReportRequest::whereDimensionIn()`: GA4 in-list filters, so several pages take one request.
+- `ReportBuilder::pageMetrics()` pages through every page's metrics for a period;
+  `titlesForPaths()`, `timelineForPaths()` and `sourcesForPaths()` fetch details for a set of
+  pages in one request each. `Analytics::getPageMetrics()` caches the first.
+- `PageMetrics::fromRow()` and `merge()`. `merge()` weights rates by sessions when GA4's `/x` and
+  `/x/` rows are combined.
+
 ## 5.3.1 - 2026-09-14
 
 ### Changed

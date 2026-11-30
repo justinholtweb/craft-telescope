@@ -1,0 +1,40 @@
+{% extends '_layouts/cp' %}
+
+{% set title = 'Reports'|t('telescope') %}
+{% set selectedSubnavItem = 'archive' %}
+
+{% block content %}
+    <div class="telescope">
+        {% if not settings.reportSites|length %}
+            {% include 'telescope/_components/notice' with {
+                message: 'Scheduled reports are off. List the sites that should get them in the reportSites setting (config/telescope.php), then schedule the telescope/reports/send command.'|t('telescope'),
+                type: 'info',
+            } only %}
+        {% endif %}
+
+        {% if reports|length %}
+            <table class="data fullwidth telescope-table">
+                <thead>
+                    <tr>
+                        <th>{{ 'Period'|t('telescope') }}</th>
+                        <th>{{ 'Report'|t('telescope') }}</th>
+                        <th>{{ 'Site'|t('telescope') }}</th>
+                        <th>{{ 'Sent'|t('telescope') }}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in reports %}
+                        <tr>
+                            <td><a href="{{ cpUrl('telescope/archive/' ~ row.id) }}">{{ row.periodStart|date('M j, Y') }} – {{ row.periodEnd|date('M j, Y') }}</a></td>
+                            <td>{{ row.frequency == 'monthly' ? 'Monthly'|t('telescope') : 'Weekly'|t('telescope') }}</td>
+                            <td>{{ siteNames[row.siteId] ?? '' }}</td>
+                            <td>{% if row.sentAt %}<span title="{{ row.recipients }}">{{ row.sentAt|datetime('short') }}</span>{% else %}<span class="light">{{ 'Not sent'|t('telescope') }}</span>{% endif %}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        {% else %}
+            <p class="zilch">{{ 'No reports yet. The first one is archived the next time telescope/reports/send runs.'|t('telescope') }}</p>
+        {% endif %}
+    </div>
+{% endblock %}

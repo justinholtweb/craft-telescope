@@ -1,0 +1,38 @@
+{% extends '_layouts/cp' %}
+
+{% set title = (report.frequency == 'monthly' ? 'Monthly report'|t('telescope') : 'Weekly report'|t('telescope')) ~ ': ' ~ report.periodLabel %}
+{% set selectedSubnavItem = 'archive' %}
+{% set crumbs = [{ label: 'Reports'|t('telescope'), url: cpUrl('telescope/archive') }] %}
+
+{% block actionButton %}
+    {% if canPdf %}
+        <a class="btn submit" href="{{ cpUrl('telescope/archive/' ~ row.id ~ '/pdf') }}" target="_blank">{{ 'Download PDF'|t('telescope') }}</a>
+    {% endif %}
+{% endblock %}
+
+{% block content %}
+    <style>
+        .tr-report .tr-heading { font-size: 1.15em; margin: 28px 0 2px; }
+        .tr-report .tr-intro, .tr-report .tr-path, .tr-report .tr-empty, .tr-report .tr-card-previous { color: var(--light-text-color, #64748b); }
+        .tr-report .tr-path, .tr-report .tr-card-previous { font-size: 0.85em; }
+        .tr-report .tr-empty { font-style: italic; }
+        .tr-report .tr-error { background: #fef2f2; color: #991b1b; padding: 8px 12px; border-radius: 4px; }
+        .tr-report .tr-cards { border-collapse: separate; border-spacing: 8px; margin: 0 -8px; }
+        .tr-report .tr-card { border: 1px solid var(--hairline-color, #e2e8f0); border-radius: 6px; padding: 12px; vertical-align: top; }
+        .tr-report .tr-card-label { font-size: 0.8em; text-transform: uppercase; color: var(--light-text-color, #64748b); }
+        .tr-report .tr-card-value { font-size: 1.6em; font-weight: 600; }
+        .tr-report .tr-card-change { font-weight: 600; }
+        .tr-report .tr-chart { max-width: 100%; height: auto; }
+        .tr-report .tr-table { width: 100%; border-collapse: collapse; }
+        .tr-report .tr-table th { text-align: left; font-weight: 600; border-bottom: 1px solid var(--hairline-color, #e2e8f0); padding: 6px; }
+        .tr-report .tr-table td { border-bottom: 1px solid var(--hairline-color, #f1f5f9); padding: 6px; vertical-align: top; }
+        .tr-report .tr-num, .tr-report .tr-table th.tr-num { text-align: right; white-space: nowrap; }
+    </style>
+    <div class="telescope tr-report">
+        <p class="light">
+            {{ site.name ?? '' }} · {{ report.periodLabel }} {{ 'compared with'|t('telescope') }} {{ report.previousLabel }}
+            {% if row.sentAt %} · {{ 'Sent {date} to {recipients}'|t('telescope', { date: row.sentAt|datetime('short'), recipients: row.recipients }) }}{% endif %}
+        </p>
+        {% include 'telescope/report/_body' %}
+    </div>
+{% endblock %}

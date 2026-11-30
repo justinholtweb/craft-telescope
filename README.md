@@ -174,6 +174,114 @@ php craft telescope/analytics/clear-cache
 
 All commands accept `--site=<handle>`; the reporting ones also accept `--period=`.
 
+## Scheduled reports
+
+Telescope can email a weekly and a monthly report and keep every one in an archive under
+**Telescope → Reports**. A report compares one closed period with the one before it: last
+Monday–Sunday against the week before, last calendar month against the month before. It has:
+
+- **Headline numbers** (views, visitors, new visitors, sessions, engagement, session length,
+  bounce rate), each with last period's value and the change, coloured good or bad.
+- **Page views by day**, with this period and the last one overlaid.
+- **Top pages**, **Trending up** (biggest rises in views) and **Declining** (biggest falls,
+  including pages that dropped to nothing).
+- **Low engagement**: pages with steady traffic but a low engagement rate.
+- Any **tables your site adds** (see the events below).
+
+The email is a short summary. The PDF attachment and the archive screen show everything.
+
+Turn it on in `config/telescope.php`:
+
+```php
+'reportSites' => ['default'],                    // which sites get reports
+'reportRecipients' => '$TELESCOPE_REPORT_RECIPIENTS', // comma-separated; env vars work
+'siteReportRecipients' => ['shop' => 'shop-team@example.com'],
+'reportFrequencies' => ['weekly', 'monthly'],
+'reportTrends' => [
+    'minBaselineViews' => 20,     // ignore pages under this in both periods
+    'minEngagementViews' => 50,   // judge engagement only above this
+    'lowEngagementRate' => 0.35,  // "low" means under 35% engaged sessions
+    'limit' => 10,                // rows per list
+],
+'reportArchiveDays' => 400,      // 0 keeps reports forever
+```
+
+Then schedule the command. Running it twice for the same period does nothing, because the
+archive is unique per site, frequency and period:
+
+```
+0 7 * * 1  php craft telescope/reports/send --frequency=weekly
+0 7 1 * *  php craft telescope/reports/send --frequency=monthly
+0 3 * * 0  php craft telescope/reports/prune
+```
+
+```bash
+# Build without saving or sending, and print a summary
+php craft telescope/reports/send --frequency=weekly --dry-run
+
+# Send to yourself. The scheduled send still goes out.
+php craft telescope/reports/send --frequency=monthly --to=me@example.com
+
+# Rebuild a past period
+php craft telescope/reports/send --frequency=weekly --date=2026-11-02 --force
+
+# Write the email (or, with a PDF renderer, the PDF) to a file
+php craft telescope/reports/preview --frequency=weekly --site=default --output=/tmp/weekly.html
+```
+
+A report costs four Data API calls (totals and timeline for each period), plus a paginated
+per-page breakdown for each period and one call for page titles. The per-page breakdowns are
+cached and exposed as `Plugin::getInstance()->getAnalytics()->getPageMetrics($siteId, $period)`,
+so integrations that run straight afterwards get them for free.
+
+### PDFs
+
+Telescope has no PHP dependencies, so it renders the PDF's HTML (table-based, inline styles,
+written for mPDF and Dompdf) and asks your site to turn it into bytes. With no handler, the
+email goes out without an attachment.
+
+```php
+use justinholtweb\telescope\events\RenderReportPdfEvent;
+use justinholtweb\telescope\services\Reports;
+
+Event::on(Reports::class, Reports::EVENT_RENDER_PDF, function(RenderReportPdfEvent $event) {
+    $mpdf = new \Mpdf\Mpdf(['tempDir' => Craft::$app->getPath()->getTempPath()]);
+    $mpdf->WriteHTML($event->html);
+    $event->pdf = $mpdf->Output('', 'S');
+});
+```
+
+### Adding your own tables
+
+`Reports::EVENT_DEFINE_SECTIONS` passes every page's metrics for both periods, keyed by
+normalised path, so you can join them to your own content without extra API calls:
+
+```php
+use justinholtweb\telescope\events\DefineReportSectionsEvent;
+use justinholtweb\telescope\helpers\PathHelper;
+use justinholtweb\telescope\reports\ReportTable;
+
+Event::on(Reports::class, Reports::EVENT_DEFINE_SECTIONS, function(DefineReportSectionsEvent $event) {
+    $rows = [];
+    foreach (Entry::find()->section('products')->siteId($event->site->id)->all() as $product) {
+        $path = PathHelper::pathFromUrl($product->getUrl());
+        if ($path !== null && !isset($event->pages[$path])) {
+            $rows[] = ['title' => $product->title, 'url' => $product->getCpEditUrl()];
+        }
+    }
+
+    $event->tables[] = new ReportTable(
+        handle: 'unseenProducts',
+        title: 'Products nobody viewed',
+        columns: ['title' => 'Product'],
+        rows: $rows,
+    );
+});
+```
+
+A row's `url` links its first cell. `Reports::EVENT_BEFORE_SEND` lets you change the
+recipients or subject, or cancel a send.
+
 ## Twig
 
 ```twig

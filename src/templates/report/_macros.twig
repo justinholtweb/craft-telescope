@@ -1,0 +1,42 @@
+{# Formatting shared by the email, the PDF and the archive screen. #}
+
+{# "+120 (+35%)", "−40 (−12%)", "+60 (new)" #}
+{% macro delta(change, percent) -%}
+    {%- set sign = change > 0 ? '+' : (change < 0 ? '−' : '') -%}
+    {{- sign ~ change|abs|number_format -}}
+    {%- if percent is same as(null) %} (new){% elseif change != 0 %} ({{ sign ~ percent|abs|round|number_format }}%){% endif -%}
+{%- endmacro %}
+
+{# A card's change: "▲ 12.5%" / "▼ 3.1%" / "—" #}
+{% macro cardChange(card) -%}
+    {%- if card.change is same as(null) -%}new
+    {%- elseif card.change|abs < 0.05 -%}no change
+    {%- else -%}{{ card.change > 0 ? '▲' : '▼' }} {{ card.change|abs|number_format(1) }}%
+    {%- endif -%}
+{%- endmacro %}
+
+{% macro cardColor(card) -%}
+    {{- card.good is same as(true) ? '#15803d' : (card.good is same as(false) ? '#b91c1c' : '#64748b') -}}
+{%- endmacro %}
+
+{% macro percent(ratio) -%}
+    {{- (ratio * 100)|number_format(1) }}%
+{%- endmacro %}
+
+{# The page's title, falling back to its path. #}
+{% macro pageLabel(row) -%}
+    {{- row.title ?: row.path -}}
+{%- endmacro %}
+
+{# Display value for a host table cell. #}
+{% macro cell(value) -%}
+    {%- if value is same as(null) or value is same as('') -%}—
+    {%- elseif value is numeric -%}{{ value == value|round ? value|number_format : value|number_format(1) }}
+    {%- else -%}{{ value }}
+    {%- endif -%}
+{%- endmacro %}
+
+{# Numbers, money and percentages line up on the right; words on the left. #}
+{% macro isNumeric(value) -%}
+    {{- value is numeric or (value is string and value matches '/^[-+−$]?[\\d,.]+%?$/u') ? '1' : '' -}}
+{%- endmacro %}

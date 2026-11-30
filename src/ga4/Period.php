@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace justinholtweb\telescope\ga4;
 
+use DateTimeImmutable;
 use InvalidArgumentException;
 
 /**
@@ -57,6 +58,104 @@ final class Period
         self::assertValidDate($endDate, 'end');
 
         return new self($startDate, $endDate, $label ?? "{$startDate} – {$endDate}");
+    }
+
+    /**
+     * The Monday-to-Sunday week before the one containing `$now`.
+     *
+     * Scheduled reports cover closed calendar periods rather than rolling
+     * windows: a weekly report sent on Monday describes last week, and running
+     * it twice gives the same numbers. The clock is injected so the boundaries
+     * are testable; `$now` should already be in the site's timezone.
+     */
+    public static function previousWeek(DateTimeImmutable $now): self
+    {
+        $thisMonday = $now->setTime(0, 0)->modify('monday this week');
+
+        return self::between($thisMonday->modify('-7 days'), $thisMonday->modify('-1 day'));
+    }
+
+    /**
+     * The calendar month before the one containing `$now`.
+     */
+    public static function previousMonth(DateTimeImmutable $now): self
+    {
+        $start = $now->setTime(0, 0)->modify('first day of last month');
+
+        return self::between($start, $start->modify('last day of this month'));
+    }
+
+    /**
+     * A closed range between two dates, labelled for people.
+     */
+    public static function between(DateTimeImmutable $start, DateTimeImmutable $end): self
+    {
+        if ($end < $start) {
+            throw new InvalidArgumentException('A period cannot end before it starts.');
+        }
+
+        return self::create($start->format('Y-m-d'), $end->format('Y-m-d'), self::rangeLabel($start, $end));
+    }
+
+    /**
+     * The period of the same shape immediately before this one — what a
+     * week-over-week or month-over-month comparison measures against.
+     *
+     * A whole calendar month is followed back to the whole previous month (so
+     * March compares with February, not with the 31 days before it); any other
+     * range is shifted back by its own length.
+     *
+     * @throws InvalidArgumentException for relative ranges (`7daysAgo`), which
+     *                                  have no fixed length to step back by
+     */
+    public function precedingPeriod(): self
+    {
+        $start = $this->absoluteDate($this->startDate);
+        $end = $this->absoluteDate($this->endDate);
+
+        if ($start->format('j') === '1' && $end->format('Y-m-d') === $start->modify('last day of this month')->format('Y-m-d')) {
+            $previousStart = $start->modify('first day of last month');
+
+            return self::between($previousStart, $previousStart->modify('last day of this month'));
+        }
+
+        $days = (int)$start->diff($end)->days + 1;
+
+        return self::between($start->modify("-{$days} days"), $end->modify("-{$days} days"));
+    }
+
+    /**
+     * Number of days the period covers, inclusive. Only meaningful for
+     * absolute ranges.
+     */
+    public function days(): int
+    {
+        return (int)$this->absoluteDate($this->startDate)->diff($this->absoluteDate($this->endDate))->days + 1;
+    }
+
+    /**
+     * "Nov 16 – 22, 2026", "Oct 26 – Nov 1, 2026", "Dec 28, 2026 – Jan 3, 2027",
+     * or "November 2026" for a whole calendar month.
+     */
+    public static function rangeLabel(DateTimeImmutable $start, DateTimeImmutable $end): string
+    {
+        if ($start->format('j') === '1' && $end->format('Y-m-d') === $start->modify('last day of this month')->format('Y-m-d')) {
+            return $start->format('F Y');
+        }
+
+        if ($start->format('Y') !== $end->format('Y')) {
+            return $start->format('M j, Y') . ' – ' . $end->format('M j, Y');
+        }
+
+        if ($start->format('m') !== $end->format('m')) {
+            return $start->format('M j') . ' – ' . $end->format('M j, Y');
+        }
+
+        if ($start->format('j') === $end->format('j')) {
+            return $start->format('M j, Y');
+        }
+
+        return $start->format('M j') . ' – ' . $end->format('j, Y');
     }
 
     /**
@@ -156,6 +255,15 @@ final class Period
     public function cacheKey(): string
     {
         return $this->handle ?? "{$this->startDate}_{$this->endDate}";
+    }
+
+    private function absoluteDate(string $date): DateTimeImmutable
+    {
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) !== 1) {
+            throw new InvalidArgumentException("Period {$this->label} is relative ({$date}); only absolute ranges have a preceding period.");
+        }
+
+        return new DateTimeImmutable($date);
     }
 
     private static function assertValidDate(string $date, string $which): void

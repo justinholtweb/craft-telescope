@@ -253,6 +253,79 @@ final class ReportBuilder
     }
 
     /**
+     * One period against the one before it: the scheduled weekly and monthly
+     * reports.
+     *
+     * The per-page maps are passed in rather than fetched here so the caller
+     * can fetch them once and also hand them to host sites (which join them to
+     * their own content) without paying for them twice. Fetch them with
+     * {@see pageMetrics()}; an empty map simply yields empty trend lists.
+     *
+     * Totals and timelines are fetched per period, each independently, so a
+     * failure on one leaves the rest of the report standing.
+     *
+     * @param array<string, PageMetrics> $currentPages
+     * @param array<string, PageMetrics> $previousPages
+     */
+    public function buildComparison(
+        string $frequency,
+        Period $current,
+        Period $previous,
+        array $currentPages,
+        array $previousPages,
+        TrendOptions $trendOptions = new TrendOptions(),
+    ): ComparisonReport {
+        $totals = PageMetrics::empty();
+        $previousTotals = PageMetrics::empty();
+        $timeline = [];
+        $previousTimeline = [];
+
+        $fetchers = [
+            'totals' => function() use ($current, $previous, &$totals, &$previousTotals): void {
+                $totals = PageMetrics::fromResponse($this->run($this->siteTotalsRequest($current)));
+                $previousTotals = PageMetrics::fromResponse($this->run($this->siteTotalsRequest($previous)));
+            },
+            DashboardSection::TIMELINE => function() use ($current, $previous, &$timeline, &$previousTimeline): void {
+                $timeline = $this->parseTimeline($this->run($this->siteTimelineRequest($current)));
+                $previousTimeline = $this->parseTimeline($this->run($this->siteTimelineRequest($previous)));
+            },
+        ];
+
+        /** @var array<string, string> $failures */
+        $failures = [];
+
+        foreach ($fetchers as $section => $fetch) {
+            try {
+                $fetch();
+            } catch (AuthException $e) {
+                $failures = ['' => $e->getMessage()];
+                break;
+            } catch (TelescopeException $e) {
+                $failures[$section] = $e->getMessage();
+            }
+        }
+
+        $trends = new TrendAnalyzer($currentPages, $previousPages, $trendOptions);
+
+        return new ComparisonReport(
+            frequency: $frequency,
+            periodStart: $current->startDate,
+            periodEnd: $current->endDate,
+            periodLabel: $current->label,
+            previousLabel: $previous->label,
+            totals: $totals,
+            previousTotals: $previousTotals,
+            timeline: $timeline,
+            previousTimeline: $previousTimeline,
+            topPages: $trends->topPages(),
+            gainers: $trends->gainers(),
+            decliners: $trends->decliners(),
+            lowEngagement: $trends->lowEngagement(),
+            errors: $this->describeSiteFailures($failures),
+        );
+    }
+
+    /**
      * @param array<string, string> $failures
      * @return list<string>
      */
@@ -333,6 +406,235 @@ final class ReportBuilder
         }
 
         return $results;
+    }
+
+    /**
+     * Rows fetched per page of a full-property breakdown. GA4 allows up to
+     * 250,000; 10,000 keeps each response a manageable size.
+     */
+    public const PAGE_SIZE = 10000;
+
+    /**
+     * Every page that had traffic in the period, with its full metrics — the
+     * raw material for period comparisons and for hosts that want to join GA4
+     * numbers to their own content without a request per page.
+     *
+     * Pages through GA4's results until it runs out or `$max` rows have been
+     * read. Paths are normalised and duplicate spellings merged.
+     *
+     * @return array<string, PageMetrics> keyed by normalised path, most-viewed first
+     */
+    public function pageMetrics(Period $period, int $max = 50000): array
+    {
+        $results = [];
+        $offset = 0;
+
+        do {
+            $request = $this->siteRequest($period)
+                ->dimensions('pagePath')
+                ->metrics(...PageMetrics::METRICS)
+                ->orderByMetric('screenPageViews')
+                ->limit(min(self::PAGE_SIZE, $max - $offset))
+                ->offset($offset > 0 ? $offset : null);
+
+            $response = $this->run($request);
+
+            foreach (array_keys($response->rows) as $row) {
+                $path = PathHelper::normalize($response->dimension($row, 'pagePath'));
+                $metrics = PageMetrics::fromRow($response, $row);
+                $results[$path] = isset($results[$path]) ? $results[$path]->merge($metrics) : $metrics;
+            }
+
+            $offset += count($response->rows);
+        } while ($response->rows !== [] && $offset < $response->rowCount && $offset < $max);
+
+        uasort($results, static fn(PageMetrics $a, PageMetrics $b): int => $b->views <=> $a->views);
+
+        return $results;
+    }
+
+    /**
+     * The most-viewed title GA4 recorded for each of the given paths.
+     *
+     * Kept apart from {@see pageMetrics()}: adding `pageTitle` to that query
+     * splits a page into one row per title it has ever had, which breaks the
+     * per-session rates. Only the handful of paths a report displays need one.
+     *
+     * @param list<string> $paths
+     * @return array<string, string> normalised path => title
+     */
+    public function titlesForPaths(array $paths, Period $period): array
+    {
+        if ($paths === []) {
+            return [];
+        }
+
+        $request = $this->siteRequest($period)
+            ->dimensions('pagePath', 'pageTitle')
+            ->metrics('screenPageViews')
+            ->whereDimensionIn('pagePath', self::pathVariants($paths))
+            ->orderByMetric('screenPageViews')
+            ->limit(self::PAGE_SIZE);
+
+        $titles = [];
+
+        foreach ($this->run($request)->map(static fn(ReportResponse $r, int $row): array => [
+            PathHelper::normalize($r->dimension($row, 'pagePath')),
+            self::clean($r->dimension($row, 'pageTitle'), ''),
+        ]) as [$path, $title]) {
+            // Rows arrive most-viewed first, so the first title seen wins.
+            if ($title !== '' && !isset($titles[$path])) {
+                $titles[$path] = $title;
+            }
+        }
+
+        return $titles;
+    }
+
+    /**
+     * Daily views for several pages in one request — sparklines for a set of
+     * pages, without a request each.
+     *
+     * For an absolute period every day is present, zeros included, so each
+     * series lines up with the others and with the period.
+     *
+     * @param list<string> $paths
+     * @return array<string, list<array{date: string, views: int}>> normalised path => days
+     */
+    public function timelineForPaths(array $paths, Period $period): array
+    {
+        if ($paths === []) {
+            return [];
+        }
+
+        $request = $this->siteRequest($period)
+            ->dimensions('date', 'pagePath')
+            ->metrics('screenPageViews')
+            ->whereDimensionIn('pagePath', self::pathVariants($paths))
+            ->orderByDimension('date')
+            ->limit(self::PAGE_SIZE);
+
+        $views = [];
+        $response = $this->run($request);
+
+        foreach (array_keys($response->rows) as $row) {
+            $path = PathHelper::normalize($response->dimension($row, 'pagePath'));
+            $date = Format::date($response->dimension($row, 'date'));
+            $views[$path][$date] = ($views[$path][$date] ?? 0) + $response->metricInt($row, 'screenPageViews');
+        }
+
+        $days = self::daysIn($period);
+        $timelines = [];
+
+        foreach ($paths as $path) {
+            $path = PathHelper::normalize($path);
+            $series = $views[$path] ?? [];
+
+            if ($days !== null) {
+                $series = array_merge(array_fill_keys($days, 0), $series);
+            }
+
+            ksort($series);
+            $timelines[$path] = array_map(
+                static fn(string $date, int $count): array => ['date' => $date, 'views' => $count],
+                array_keys($series),
+                array_values($series),
+            );
+        }
+
+        return $timelines;
+    }
+
+    /**
+     * The top traffic sources for each of several pages, in one request.
+     *
+     * @param list<string> $paths
+     * @return array<string, list<array{source: string, sessions: int}>> normalised path => sources, busiest first
+     */
+    public function sourcesForPaths(array $paths, Period $period, int $perPath = 5): array
+    {
+        if ($paths === []) {
+            return [];
+        }
+
+        $request = $this->siteRequest($period)
+            ->dimensions('pagePath', 'sessionSource')
+            ->metrics('sessions')
+            ->whereDimensionIn('pagePath', self::pathVariants($paths))
+            ->orderByMetric('sessions')
+            ->limit(self::PAGE_SIZE);
+
+        $sessions = [];
+        $response = $this->run($request);
+
+        foreach (array_keys($response->rows) as $row) {
+            $path = PathHelper::normalize($response->dimension($row, 'pagePath'));
+            $source = self::clean($response->dimension($row, 'sessionSource'), 'Direct');
+            $sessions[$path][$source] = ($sessions[$path][$source] ?? 0) + $response->metricInt($row, 'sessions');
+        }
+
+        $sources = [];
+
+        foreach ($paths as $path) {
+            $path = PathHelper::normalize($path);
+            $counts = $sessions[$path] ?? [];
+            arsort($counts);
+
+            $sources[$path] = array_map(
+                static fn(string $source, int $count): array => ['source' => $source, 'sessions' => $count],
+                array_keys(array_slice($counts, 0, $perPath, true)),
+                array_values(array_slice($counts, 0, $perPath, true)),
+            );
+        }
+
+        return $sources;
+    }
+
+    /**
+     * Every date in an absolute period, or null for a relative one.
+     *
+     * @return list<string>|null
+     */
+    private static function daysIn(Period $period): ?array
+    {
+        $absolute = '/^\d{4}-\d{2}-\d{2}$/';
+
+        if (preg_match($absolute, $period->startDate) !== 1 || preg_match($absolute, $period->endDate) !== 1) {
+            return null;
+        }
+
+        $days = [];
+        $day = new \DateTimeImmutable($period->startDate);
+        $end = new \DateTimeImmutable($period->endDate);
+
+        while ($day <= $end) {
+            $days[] = $day->format('Y-m-d');
+            $day = $day->modify('+1 day');
+        }
+
+        return $days;
+    }
+
+    /**
+     * Each path as GA4 may have recorded it: with and without a trailing slash.
+     *
+     * @param list<string> $paths
+     * @return list<string>
+     */
+    public static function pathVariants(array $paths): array
+    {
+        $variants = [];
+
+        foreach ($paths as $path) {
+            $path = PathHelper::normalize($path);
+            $variants[] = $path;
+
+            if ($path !== '/') {
+                $variants[] = $path . '/';
+            }
+        }
+
+        return array_values(array_unique($variants));
     }
 
     // Request builders

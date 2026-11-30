@@ -1,0 +1,44 @@
+{#
+    The PDF attachment: a standalone document for mPDF / Dompdf.
+    Inline styles only, tables only, no web fonts.
+#}
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>{{ report.periodLabel }}</title>
+    <style>
+        body { font-family: Helvetica, Arial, sans-serif; font-size: 10pt; color: #1e293b; }
+        a { color: #1d4ed8; text-decoration: none; }
+        .tr-title { font-size: 18pt; font-weight: bold; margin: 0; }
+        .tr-subtitle { color: #64748b; margin: 2pt 0 14pt; }
+        .tr-heading { font-size: 12.5pt; margin: 18pt 0 2pt; padding-bottom: 3pt; border-bottom: 1px solid #cbd5e1; }
+        .tr-intro { color: #64748b; font-size: 9pt; margin: 2pt 0 6pt; }
+        .tr-error { background: #fef2f2; color: #991b1b; padding: 6pt; }
+        .tr-cards { border-collapse: separate; border-spacing: 5pt; }
+        .tr-card { border: 1px solid #e2e8f0; background: #f8fafc; padding: 7pt; vertical-align: top; }
+        .tr-card-label { color: #64748b; font-size: 8pt; text-transform: uppercase; }
+        .tr-card-value { font-size: 15pt; font-weight: bold; margin: 2pt 0; }
+        .tr-card-change { font-size: 9pt; font-weight: bold; }
+        .tr-card-previous { color: #94a3b8; font-size: 8pt; }
+        .tr-chart { width: 100%; }
+        .tr-table { border-collapse: collapse; }
+        .tr-table th { text-align: left; font-size: 8pt; text-transform: uppercase; color: #64748b; border-bottom: 1px solid #cbd5e1; padding: 4pt; }
+        .tr-table td { border-bottom: 1px solid #f1f5f9; padding: 4pt; vertical-align: top; }
+        .tr-num, .tr-table th.tr-num { text-align: right; white-space: nowrap; }
+        .tr-path { color: #94a3b8; font-size: 8pt; }
+        .tr-empty { color: #94a3b8; font-style: italic; }
+        .tr-footer { color: #94a3b8; font-size: 8pt; margin-top: 18pt; }
+    </style>
+</head>
+<body>
+    {% block header %}
+        <p class="tr-title">{{ site.name }} — {{ report.frequency == 'monthly' ? 'Monthly'|t('telescope') : 'Weekly'|t('telescope') }} {{ 'analytics'|t('telescope') }}</p>
+        <p class="tr-subtitle">{{ report.periodLabel }} {{ 'compared with'|t('telescope') }} {{ report.previousLabel }}</p>
+    {% endblock %}
+
+    {% include 'telescope/report/_body' %}
+
+    <p class="tr-footer">{{ 'Generated {date} from Google Analytics.'|t('telescope', { date: generatedAt|date('M j, Y g:ia') }) }}</p>
+</body>
+</html>

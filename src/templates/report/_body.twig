@@ -1,0 +1,143 @@
+{#
+    The full report, shared by the PDF and the control panel archive.
+
+    Table-based with simple class names: mPDF has no flexbox or grid, and the
+    PDF is a standalone document. Each caller supplies its own stylesheet.
+
+    @var report  ComparisonReport
+    @var site    Site
+    @var chart   string|null  SVG data URI
+#}
+{% import 'telescope/report/_macros' as m %}
+{% set baseUrl = (site.getBaseUrl() ?? '')|trim('/', 'right') %}
+
+{% for error in report.errors %}
+    <p class="tr-error">{{ error }}</p>
+{% endfor %}
+
+<table class="tr-cards" width="100%">
+    {% for row in report.cards|batch(4) %}
+        <tr>
+            {% for card in row %}
+                <td class="tr-card" width="25%">
+                    <div class="tr-card-label">{{ card.label|t('telescope') }}</div>
+                    <div class="tr-card-value">{{ card.value }}</div>
+                    <div class="tr-card-change" style="color: {{ m.cardColor(card) }}">{{ m.cardChange(card) }}</div>
+                    <div class="tr-card-previous">{{ 'was {value}'|t('telescope', { value: card.previous }) }}</div>
+                </td>
+            {% endfor %}
+            {% if row|length < 4 %}{% for i in 1..(4 - row|length) %}<td width="25%"></td>{% endfor %}{% endif %}
+        </tr>
+    {% endfor %}
+</table>
+
+{% if chart %}
+    <h2 class="tr-heading">{{ 'Page views by day'|t('telescope') }}</h2>
+    <p class="tr-intro">
+        <span style="color:#2563eb">■</span> {{ report.periodLabel }}
+        &nbsp; <span style="color:#94a3b8">■</span> {{ report.previousLabel }}
+    </p>
+    <img class="tr-chart" src="{{ chart }}" width="680" alt="">
+{% endif %}
+
+{% set pageTables = [
+    {
+        title: 'Top pages'|t('telescope'),
+        intro: 'The most-viewed pages this period, against last period.'|t('telescope'),
+        rows: report.topPages,
+        mode: 'change',
+    },
+    {
+        title: 'Trending up'|t('telescope'),
+        intro: 'Pages with the largest rise in views.'|t('telescope'),
+        rows: report.gainers,
+        mode: 'change',
+    },
+    {
+        title: 'Declining'|t('telescope'),
+        intro: 'Pages with the largest fall in views, including pages that got none this period.'|t('telescope'),
+        rows: report.decliners,
+        mode: 'change',
+    },
+    {
+        title: 'Low engagement'|t('telescope'),
+        intro: 'Pages with steady traffic where few sessions became engaged — visitors arrive and leave.'|t('telescope'),
+        rows: report.lowEngagement,
+        mode: 'engagement',
+    },
+] %}
+
+{% for table in pageTables %}
+    <h2 class="tr-heading">{{ table.title }}</h2>
+    <p class="tr-intro">{{ table.intro }}</p>
+    {% if table.rows|length %}
+        <table class="tr-table" width="100%">
+            <thead>
+                <tr>
+                    <th>{{ 'Page'|t('telescope') }}</th>
+                    {% if table.mode == 'change' %}
+                        <th class="tr-num">{{ 'Views'|t('telescope') }}</th>
+                        <th class="tr-num">{{ 'Last period'|t('telescope') }}</th>
+                        <th class="tr-num">{{ 'Change'|t('telescope') }}</th>
+                    {% else %}
+                        <th class="tr-num">{{ 'Views'|t('telescope') }}</th>
+                        <th class="tr-num">{{ 'Sessions'|t('telescope') }}</th>
+                        <th class="tr-num">{{ 'Engagement'|t('telescope') }}</th>
+                    {% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in table.rows %}
+                    <tr>
+                        <td>
+                            <a href="{{ baseUrl ~ row.path }}">{{ m.pageLabel(row) }}</a>
+                            {% if row.title %}<div class="tr-path">{{ row.path }}</div>{% endif %}
+                        </td>
+                        {% if table.mode == 'change' %}
+                            <td class="tr-num">{{ row.views|number_format }}</td>
+                            <td class="tr-num">{{ row.previousViews|number_format }}</td>
+                            <td class="tr-num" style="color: {{ row.change > 0 ? '#15803d' : (row.change < 0 ? '#b91c1c' : '#64748b') }}">{{ m.delta(row.change, row.changePercent) }}</td>
+                        {% else %}
+                            <td class="tr-num">{{ row.views|number_format }}</td>
+                            <td class="tr-num">{{ row.sessions|number_format }}</td>
+                            <td class="tr-num">{{ m.percent(row.engagementRate) }}</td>
+                        {% endif %}
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% else %}
+        <p class="tr-empty">{{ 'Nothing to report.'|t('telescope') }}</p>
+    {% endif %}
+{% endfor %}
+
+{% for table in report.tables %}
+    <h2 class="tr-heading">{{ table.title }}</h2>
+    {% if table.intro %}<p class="tr-intro">{{ table.intro }}</p>{% endif %}
+    {% if table.rows|length %}
+        <table class="tr-table" width="100%">
+            <thead>
+                <tr>
+                    {% for key, label in table.columns %}
+                        <th{% if not loop.first and m.isNumeric(table.rows|first[key] ?? null) %} class="tr-num"{% endif %}>{{ label }}</th>
+                    {% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in table.rows %}
+                    <tr>
+                        {% for key, label in table.columns %}
+                            {% if loop.first %}
+                                <td>{% if row.url ?? false %}<a href="{{ row.url }}">{{ m.cell(row[key] ?? null) }}</a>{% else %}{{ m.cell(row[key] ?? null) }}{% endif %}</td>
+                            {% else %}
+                                <td{% if m.isNumeric(row[key] ?? null) %} class="tr-num"{% endif %}>{{ m.cell(row[key] ?? null) }}</td>
+                            {% endif %}
+                        {% endfor %}
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% else %}
+        <p class="tr-empty">{{ table.emptyMessage }}</p>
+    {% endif %}
+{% endfor %}

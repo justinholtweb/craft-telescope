@@ -29,8 +29,12 @@ final class ReportRequest
     /** @var list<string> */
     private array $metrics = [];
 
-    /** @var list<array{fieldName: string, matchType: string, value: string}> */
-    private array $stringFilters = [];
+    /**
+     * Dimension filter expressions, ANDed together.
+     *
+     * @var list<array{filter: array<string, mixed>}>
+     */
+    private array $filters = [];
 
     /** @var array{field: string, type: 'dimension'|'metric', desc: bool}|null */
     private ?array $orderBy = null;
@@ -106,11 +110,38 @@ final class ReportRequest
             throw new InvalidArgumentException("Unsupported string match type: {$matchType}");
         }
 
-        $this->stringFilters[] = [
+        $this->filters[] = ['filter' => [
             'fieldName' => $fieldName,
-            'matchType' => $matchType,
-            'value' => $value,
-        ];
+            'stringFilter' => [
+                'matchType' => $matchType,
+                'value' => $value,
+            ],
+        ]];
+
+        return $this;
+    }
+
+    /**
+     * Restrict a dimension to any of several exact values — say, the page paths
+     * of one agent's listings — in a single request instead of one per value.
+     *
+     * Duplicates are dropped; GA4 rejects an empty list, so that throws.
+     *
+     * @param list<string> $values
+     * @throws InvalidArgumentException if no values are given
+     */
+    public function whereDimensionIn(string $fieldName, array $values): self
+    {
+        $values = array_values(array_unique(array_map('strval', $values)));
+
+        if ($values === []) {
+            throw new InvalidArgumentException("An in-list filter on {$fieldName} needs at least one value.");
+        }
+
+        $this->filters[] = ['filter' => [
+            'fieldName' => $fieldName,
+            'inListFilter' => ['values' => $values],
+        ]];
 
         return $this;
     }
@@ -212,25 +243,15 @@ final class ReportRequest
      */
     private function buildDimensionFilter(): ?array
     {
-        if ($this->stringFilters === []) {
+        if ($this->filters === []) {
             return null;
         }
 
-        $expressions = array_map(static fn(array $filter): array => [
-            'filter' => [
-                'fieldName' => $filter['fieldName'],
-                'stringFilter' => [
-                    'matchType' => $filter['matchType'],
-                    'value' => $filter['value'],
-                ],
-            ],
-        ], $this->stringFilters);
-
-        if (count($expressions) === 1) {
-            return $expressions[0];
+        if (count($this->filters) === 1) {
+            return $this->filters[0];
         }
 
-        return ['andGroup' => ['expressions' => $expressions]];
+        return ['andGroup' => ['expressions' => $this->filters]];
     }
 
     /**

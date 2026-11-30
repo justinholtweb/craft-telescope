@@ -59,6 +59,9 @@ src/
 ├── errors/                          # TelescopeException → AuthException / ApiException
 ├── models/Settings.php              # Plugin settings (env-parsed accessors)
 ├── services/Analytics.php           # Craft glue: sites, caching, credentials
+├── services/Reports.php             # Scheduled reports: periods, archive, email, events
+├── events/                          # DefineReportSections / RenderReportPdf / BeforeSendReport
+├── migrations/                      # telescope_reports archive table
 ├── fields/AnalyticsField.php        # Read-only field, dbType() === null
 ├── widgets/TopPagesWidget.php       # Dashboard widget
 ├── controllers/ReportsController    # CP screens, refresh, print, test-connection
@@ -113,6 +116,22 @@ composer test      # pest
 composer phpstan   # level 5
 composer ecs       # add --fix to apply
 ```
+
+## Scheduled reports (5.4)
+
+- `services/Reports` is the Craft glue: it chooses the periods (`Reports::periodsFor()`), archives
+  reports to `{{%telescope_reports}}` (the plugin's only table) and sends them. The numbers come
+  from `ReportBuilder::buildComparison()` and `TrendAnalyzer`, which are pure and tested.
+- **Archives are re-rendered from JSON**, so anything a template reads must survive
+  `toArray()`/`fromArray()`. MySQL's JSON type **re-sorts object keys**. That is why
+  `ReportTable` stores columns as `[key, label]` pairs: an ordered map came back scrambled.
+- **Write arrays, not encoded strings, to the JSON column.** Yii encodes them itself, and a
+  pre-encoded string is stored as a JSON *string*, which then decodes to an empty report.
+- PDFs come from the host through `EVENT_RENDER_PDF`. The PDF template must stay mPDF-friendly:
+  tables, inline `<style>`, no flexbox or grid, and charts as SVG data URIs.
+- Templates render with `View::TEMPLATE_MODE_CP` from the console too; cron runs them there.
+- A migration helper must not be called `createTable()`: a static one fatally overrides
+  `yii\db\Migration::createTable()`.
 
 ## Gotchas worth remembering
 
